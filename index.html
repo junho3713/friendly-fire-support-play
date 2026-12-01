@@ -3178,6 +3178,7 @@ SOFTWARE.
       e.preventDefault();if(!e.repeat && get('upgrade-list').contains(document.activeElement))document.activeElement.click();return;
     }
     if(dialog.open)return;
+    if(mode==='home'&&get('patch-notes').contains(document.activeElement))return;
     if(mode==='home' && /^(Digit|Numpad)[1-4]$/.test(e.code)){
       e.preventDefault();
       if(!e.repeat){
@@ -3193,7 +3194,7 @@ SOFTWARE.
       e.preventDefault();if(!e.repeat)command('guard');return;
     }
     if(e.code==='Escape'&&mode==='play'){e.preventDefault();pause();return}
-    if(e.code==='Enter'&&mode==='home'&&!['BUTTON','A','SUMMARY'].includes(document.activeElement?.tagName)){e.preventDefault();begin();return}
+    if(e.code==='Enter'&&mode==='home'&&!['BUTTON','A'].includes(document.activeElement?.tagName)){e.preventDefault();begin();return}
     if(!axes[e.code])return;
     if(mode==='home' && get('hero-list').contains(document.activeElement))return;
     if(mode==='home' && !e.repeat)begin();
@@ -3277,7 +3278,10 @@ SOFTWARE.
     requestAnimationFrame(frame);
   }
   function revealPatchNotes() {
-    if(location.hash==='#patch-notes')get('patch-notes').open=true;
+    if(location.hash!=='#patch-notes')return;
+    const notes=get('patch-notes');
+    notes.open=true;
+    notes.querySelector('summary').focus({preventScroll:true});
   }
   window.addEventListener('hashchange',revealPatchNotes);
   revealPatchNotes();

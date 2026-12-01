@@ -332,21 +332,18 @@ globalThis.FFS_DARK_MONSTERS=true;
   const rangedTrio=['scorpion','cobra','bat'];
   const hasRangedTrio=s=>s.roster==='all'&&!!globalThis.FFSRanged;
   function init(s,a){
-    s.classicDirector={intro:0,nextHog:4,nextFrog:60,nextRefill:60,nextSummon:Infinity,dry:0,turn:0,rangedSpawned:0};
+    s.classicDirector={intro:0,nextHog:7,nextFrog:60,nextRefill:60,nextSummon:Infinity,dry:0,turn:0,rangedSpawned:0};
     s.lava=[];s.arcs=[];s.rings=[];s.lavaTicks=new Map();s.bossId=null;s.bossDead=false;
-    // Lock the first two crossing tells before the player moves. A hedgehog
-    // starts in the beam, so there is a real friendly-fire target on frame one.
-    const crab=a.addEnemy(s,'gunner',-86,-38);
-    setup(crab,s,'aim',a.rangedTiming.gunner.aim);crab.reload=a.rangedTiming.gunner.period;
-    // Let the first crossed salvo read before the second mortar battery opens.
-    a.addEnemy(s,'gunner',76,-48).reload=2;
-    if(hasRangedTrio(s))a.addEnemy(s,'scorpion',-72,72).reload=.12;
-    else a.addEnemy(s,'gunner',-50,68).reload=1.75;
-    const laser=a.addEnemy(s,'chameleon',92,38);
-    setup(laser,s,'aim',a.rangedTiming.chameleon.aim);laser.reload=types.chameleon.period;
-    a.addEnemy(s,'hedgehog',48,20);
-    a.addEnemy(s,'hedgehog',-42,42);
-    a.addEnemy(s,s.classicOnly?'hedgehog':'crow',-44,-23);
+    // The hedgehog screens the opening needle. Mortar and laser cues join in sequence.
+    a.addEnemy(s,'gunner',-86,-38).reload=2.6;
+    if(hasRangedTrio(s)){
+      const scorpion=a.addEnemy(s,'scorpion',-72,72);
+      scorpion.reload=.8;
+      scorpion.doubleVolley=true; // Start with one needle in the alternating volley.
+    }else a.addEnemy(s,'gunner',-50,68).reload=1;
+    a.addEnemy(s,'chameleon',92,38).reload=6;
+    a.addEnemy(s,'hedgehog',-51,51);
+    a.addEnemy(s,s.classicOnly?'hedgehog':'crow',100,46);
   }
   function entry(s,type,a,distance=0){
     const ang=a.random(s)*TAU;
@@ -416,7 +413,7 @@ globalThis.FFS_DARK_MONSTERS=true;
     if(s.t<=60+EPS){
       if(s.t+EPS>=d.nextHog){
         if(room())openingSpawn(s,a);
-        d.nextHog=s.t+1.45;
+        d.nextHog=s.t+(s.t<15?2.7:1.45);
       }
       return;
     }
@@ -627,51 +624,12 @@ globalThis.FFS_DARK_MONSTERS=true;
       e.x+=e.dx*speed*dt;e.y+=e.dy*speed*dt;
     }
   }
-  // Entry time along a swept segment. A large body can block a smaller one whose centre is closer.
-  function entry(shot,v,dx,dy){
-    const x=shot.x-v.x,y=shot.y-v.y,r=shot.r+v.r;
-    const c=x*x+y*y-r*r;
-    if(c<=0)return 0;
-    const b=x*dx+y*dy,len=dx*dx+dy*dy;
-    if(b>=0||!len)return Infinity;
-    const disc=b*b-len*c;
-    if(disc<0)return Infinity;
-    const t=(-b-Math.sqrt(disc))/len;
-    return t<=1+epsilon?Math.max(0,t):Infinity;
-  }
-  function advance(s,shot,dt,a){
-    const dx=shot.vx*dt,dy=shot.vy*dt,p=s.player;
-    const candidates=[];
-    for(const e of s.enemies){
-      if(!a.live(e)||e.id===shot.owner||shot.hits.has(e.id))continue;
-      const t=entry(shot,e,dx,dy);
-      if(t!==Infinity)candidates.push({e,t});
-    }
-    if(!shot.blue && s.aura.remaining<=epsilon && !shot.hits.has(0)){
-      const t=entry(shot,p,dx,dy);
-      if(t!==Infinity)candidates.push({e:p,t});
-    }
-    candidates.sort((u,v)=>u.t-v.t||(u.e.id||0)-(v.e.id||0));
-    for(const {e,t} of candidates){
-      if(e!==p&&!a.live(e))continue;
-      shot.hits.add(e.id||0);
-      if(e===p)a.hurtPlayer(s,shot.owner,shot.damage,shot.blue);
-      else a.hurtEnemy(s,e,shot.owner,shot.damage);
-      if(shot.kind!=='sickle'){
-        shot.x+=dx*t;shot.y+=dy*t;shot.ttl=0;return;
-      }
-    }
-    shot.x+=dx;shot.y+=dy;
-  }
-  function moveShot(s,shot,dt,a){
-    let time=Math.min(dt,shot.ttl);
-    shot.ttl-=time;
-    if(shot.kind!=='sickle'){advance(s,shot,time,a);return;}
+  function moveSickle(s,shot,time,a){
     const bat=a.find(s,shot.owner);
     if(bat){shot.homeX=bat.x;shot.homeY=bat.y;}
     if(!shot.returning){
       const out=Math.min(shot.outLeft,time);
-      advance(s,shot,out,a);time-=out;shot.outLeft-=out;
+      a.advanceProjectile(s,shot,out);time-=out;shot.outLeft-=out;
       if(shot.outLeft>epsilon)return;
       shot.returning=true;shot.hits.clear();
     }
@@ -680,11 +638,10 @@ globalThis.FFS_DARK_MONSTERS=true;
     const speed=205;
     shot.vx=dx*speed/d;shot.vy=dy*speed/d;
     const catchTime=d/speed;
-    if(time>epsilon)advance(s,shot,Math.min(time,catchTime),a);
+    if(time>epsilon)a.advanceProjectile(s,shot,Math.min(time,catchTime));
     if(catchTime<=time+epsilon)shot.ttl=0;
   }
-  const shotKinds=new Set(Object.values(patterns).map(p=>p.kind));
-  globalThis.FFSRanged={types,patterns,shotKinds,update,moveShot};
+  globalThis.FFSRanged={types,patterns,update,moveSickle};
 })();
 
 (() => {
@@ -1301,24 +1258,54 @@ globalThis.FFS_DARK_MONSTERS=true;
         hurtPlayer(s,e.id,e.type==='turtle'?16:e.type==='puffer'?4:6,false);
     }
   }
+  // Earliest intersection in this step, including grazing a body's outside edge.
+  function projectileEntry(shot,body,dx,dy){
+    const x=shot.x-body.x,y=shot.y-body.y,r=shot.r+body.r;
+    const c=x*x+y*y-r*r;
+    if(c<=0)return 0;
+    const b=x*dx+y*dy,len=dx*dx+dy*dy;
+    if(b>=0||!len)return Infinity;
+    const disc=b*b-len*c;
+    if(disc<0)return Infinity;
+    const t=(-b-Math.sqrt(disc))/len;
+    return t<=1+EPS?Math.max(0,t):Infinity;
+  }
+  function advanceProjectile(s,shot,dt){
+    const dx=shot.vx*dt,dy=shot.vy*dt,p=s.player;
+    const candidates=[];
+    for(const e of s.enemies){
+      if(!live(e)||e.id===shot.owner||shot.hits.has(e.id))continue;
+      const t=projectileEntry(shot,e,dx,dy);
+      if(t!==Infinity)candidates.push({e,t});
+    }
+    if(!shot.blue&&s.aura.remaining<=EPS&&!shot.hits.has(0)){
+      const t=projectileEntry(shot,p,dx,dy);
+      if(t!==Infinity)candidates.push({e:p,t});
+    }
+    candidates.sort((u,v)=>u.t-v.t||(u.e.id||0)-(v.e.id||0));
+    for(const {e,t} of candidates){
+      if(e!==p&&!live(e))continue;
+      shot.hits.add(e.id||0);
+      if(e===p)hurtPlayer(s,shot.owner,shot.damage,shot.blue);
+      else hurtEnemy(s,e,shot.owner,shot.damage);
+      if(shot.kind!=='sickle'){
+        shot.x+=dx*t;shot.y+=dy*t;shot.ttl=0;return;
+      }
+    }
+    shot.x+=dx;shot.y+=dy;
+  }
   function moveShots(s){
     const originalCount=s.shots.length;
     for(let i=0;i<originalCount;i++){
       const shot=s.shots[i];
-      if(ranged?.shotKinds.has(shot.kind)){ranged.moveShot(s,shot,DT,api);continue;}
-      shot.x+=shot.vx*DT;shot.y+=shot.vy*DT;shot.ttl-=DT;
       if(shot.kind==='mortar'||shot.kind==='meteor'){
+        shot.x+=shot.vx*DT;shot.y+=shot.vy*DT;shot.ttl-=DT;
         if(shot.ttl<=EPS)blast(s,{x:shot.tx,y:shot.ty,id:shot.owner},shot.owner,shot.r,shot.damage,'mortarHit',shot.blue);
-        continue;
-      }
-      for(const e of s.enemies){
-        if(!live(e)||e.id===shot.owner||shot.hits.has(e.id)||dist(shot,e)>shot.r+e.r)continue;
-        shot.hits.add(e.id);hurtEnemy(s,e,shot.owner,shot.damage);
-        if(shot.kind==='spike'){shot.ttl=0;break;}
-      }
-      if(shot.ttl>0&&!shot.blue&&!shot.hits.has(0)&&dist(shot,s.player)<=shot.r+s.player.r){
-        shot.hits.add(0);hurtPlayer(s,shot.owner,shot.damage,false);
-        if(shot.kind==='spike')shot.ttl=0;
+      }else{
+        const time=Math.min(DT,shot.ttl);
+        shot.ttl-=time;
+        if(shot.kind==='sickle')ranged.moveSickle(s,shot,time,api);
+        else advanceProjectile(s,shot,time);
       }
     }
     s.shots=s.shots.filter(shot=>shot.ttl>EPS);
@@ -1434,7 +1421,7 @@ globalThis.FFS_DARK_MONSTERS=true;
     return s.events;
   }
   const api={addEnemy,random,live,inside,find,dist,face,cone,hurtEnemy,hurtPlayer,rangedTiming,
-    emit,blast,defeat};
+    emit,blast,defeat,advanceProjectile};
   const rosterTypes=globalThis.FFS_ROSTER==='classic'
     ? Object.fromEntries(Object.entries(TYPES).filter(([type])=>!['crow','puffer','pelican'].includes(type)&&!ranged?.types[type]))
     : TYPES;
@@ -2816,7 +2803,7 @@ SOFTWARE.
     get('home').hidden=true;get('match').hidden=false;
     window.scrollTo(0,0);document.activeElement?.blur();
     lastTime=performance.now();hitstopUntil=-Infinity;hudAt=0;messageUntil=0;messageWeight=0;
-    announce('첫 포격을 피해 적을 사선으로 유인하세요',1.7,1);
+    announce('적을 사선으로 유인해 팀킬을 노리세요',1.7,1);
     updateHUD();renderer.draw(state,{events:[],reducedMotion:reduced.matches});
     renderer.drawPlayerHud(state,{reducedMotion:reduced.matches});
   }

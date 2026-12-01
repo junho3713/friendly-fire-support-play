@@ -150,6 +150,14 @@ dialog{color:var(--ink);background:#202431;border:1px solid #656273;border-radiu
       <details id="patch-notes" class="patch-notes">
         <summary>패치노트 <time datetime="2026-12-01">2026.12.01</time></summary>
         <div class="patch-copy">
+          <h2>레벨업 방해 카드 4장</h2>
+          <ul>
+            <li><strong>톡톡 물방울</strong> · 주변 적을 띄워 제자리에 붙잡습니다. 떠 있는 적에게도 다른 적의 공격이 적중합니다. 보스는 뜨지 않습니다.</li>
+            <li><strong>끈끈이 투척</strong> · 묻은 적의 이동 속도를 절반으로 줄여 포격과 광선의 범위에 더 오래 머무르게 합니다.</li>
+            <li><strong>섬광 투척</strong> · 적의 공격 준비를 끊고 잠시 새 공격과 몸 접촉 피해를 막습니다. 이미 날아가는 적의 탄은 계속 진행합니다.</li>
+            <li><strong>허수아비</strong> · 전방 3칸에 설치해 소라게, 카멜레온, 전갈, 코브라, 박쥐가 새로 조준하는 위치를 바꿉니다. 이미 조준한 공격은 기존 방향으로 나갑니다.</li>
+          </ul>
+          <p>네 카드는 주변 상황에 따라 자동으로 발동하며 피해를 주지 않습니다. 지정한 리더는 효과에서 제외됩니다. 보스에 대한 느려짐과 섬광은 절반 시간만 유지됩니다.</p>
           <h2>리더 곁에서 내 체력도 회복하세요</h2>
           <ul>
             <li><strong>근접 동반 치유</strong> · 리더 3칸 안에서 E로 회복이나 보호막을 주면 내 체력도 8 HP 회복됩니다. 복어를 팽창시켜도 발동합니다. 초록 치유선과 머리 위 숫자로 회복량을 확인하세요.</li>
@@ -228,6 +236,17 @@ globalThis.FFS_DARK_MONSTERS=true;
   const percent = n => Math.round(n * 100);
   const companionHpAt = rank => 8 + 4 * rank;
   const restCells = player => player.hp <= player.maxHp / 2 ? 2 : 1;
+  const controlSkills = [
+    {id:'bubbleBurst', name:'톡톡 물방울', radius:52, landing:.24, first:1.1,
+      interval:[10,9,8], duration:[.75,.9,1.05],
+      effect:duration => '적을 '+duration+'초 띄워 제자리에 붙잡습니다. 보스는 뜨지 않습니다.'},
+    {id:'stickyTrap', name:'끈끈이 투척', radius:64, landing:.30, first:1.5,
+      interval:[11,10,9], duration:[2,2.4,2.8],
+      effect:duration => '적의 이동 속도를 '+duration+'초간 50% 낮춥니다.'},
+    {id:'flashBurst', name:'섬광 투척', radius:68, landing:.22, first:1.9,
+      interval:[12,11,10], duration:[1.2,1.5,1.8],
+      effect:duration => '적의 공격 준비를 끊고 '+duration+'초간 공격을 막습니다.'}
+  ];
 
   function init(s) {
     s.level = 1; s.xp = 0; s.xpNext = xpNeeded(1);
@@ -235,6 +254,7 @@ globalThis.FFS_DARK_MONSTERS=true;
     s.stats.xpCollected = 0;
     s.perks = { magnet: 32, pullSpeed: 170, speedScale: 1, supportScale: 1, companionHeal: companionHpAt(0) };
     s.upgradeRanks = {};
+    s.controlReadyAt = {}; s.controlCasts = [];
     s.pendingLevels = 0; s.upgradeChoices = [];
     s.offerSeed = (s.seed ^ 0x3fd7280b) >>> 0;
     return s;
@@ -249,6 +269,12 @@ globalThis.FFS_DARK_MONSTERS=true;
     aura.untilStart = Math.max(earliest, aura.untilStart - AURA_PERIOD_REDUCTION);
   }
 
+  const scarecrowCard = {
+    id:'scarecrow', name:'허수아비', max:3, duration:[3,3.5,4], interval:[12,11,10],
+    describe:(_s,rank) => '사격 직전인 원거리 적이 주변에 있으면 앞 3칸에 자동 설치합니다. '+
+      scarecrowCard.duration[rank-1]+'초간 새 공격의 조준을 끌고, 재사용 대기 '+scarecrowCard.interval[rank-1]+'초. 피해 0.',
+    apply:(s,rank) => { if(rank===1)s.scarecrowReadyAt=s.t; }
+  };
   const upgrades = [
     { id: 'magnet', name: '회수 자석', describe: s => '보석을 끌어오는 반경 '+s.perks.magnet+' → '+(s.perks.magnet+8)+'px',
       apply: s => { s.perks.magnet += 8; } },
@@ -278,7 +304,15 @@ globalThis.FFS_DARK_MONSTERS=true;
       } },
     { id: 'companionHeal', name: '동반 치유 강화', max: 3,
       describe: (s,r) => '리더 근처에서 E 사용 시 내 회복량 '+s.perks.companionHeal+' → '+companionHpAt(r)+' HP',
-      apply: (s,r) => { s.perks.companionHeal = companionHpAt(r); } }
+      apply: (s,r) => { s.perks.companionHeal = companionHpAt(r); } },
+    scarecrowCard,
+    ...controlSkills.map(skill => ({
+      id:skill.id, name:skill.name, max:skill.duration.length,
+      describe:(_s,rank) => skill.interval[rank-1]+'초마다 주변 '+(skill.radius/16).toFixed(1)+'칸에 자동 투척. '+skill.effect(skill.duration[rank-1])+' 피해 0.',
+      apply:s => {
+        if(s.controlReadyAt[skill.id]==null) s.controlReadyAt[skill.id]=s.t+skill.first;
+      }
+    }))
   ];
 
   function makeOffer(s, previousId = '') {
@@ -355,7 +389,7 @@ globalThis.FFS_DARK_MONSTERS=true;
       s.events.push({type:'levelUp',x:s.player.x,y:s.player.y,value:s.level});
     }
   }
-  globalThis.FFSProgress = {init,tick,choose};
+  globalThis.FFSProgress = {init,tick,choose,controlSkills,scarecrowCard};
 })();
 </script>
 <script>(() => {
@@ -483,7 +517,7 @@ globalThis.FFS_DARK_MONSTERS=true;
     if(distance<=stand)return;
     const escort=e.id===s.aceId||e.type==='turtle';
     const speed=escort&&distance>75?Math.min(115,types[e.type].speed+(distance-75)*1.6):types[e.type].speed;
-    e.x+=e.dx*speed*dt;e.y+=e.dy*speed*dt;
+    e.x+=e.dx*speed*dt*a.moveScale(e);e.y+=e.dy*speed*dt*a.moveScale(e);
   }
   function actors(s,e,a){return [s.player,...s.enemies.filter(v=>a.live(v)&&v!==e)];}
   function hit(s,e,v,damage,blue,a){
@@ -494,9 +528,9 @@ globalThis.FFS_DARK_MONSTERS=true;
     const den=dx*dx+dy*dy, along=den?Math.max(0,Math.min(1,((v.x-x)*dx+(v.y-y)*dy)/den)):0;
     return Math.hypot(v.x-x-along*dx,v.y-y-along*dy);
   }
-  function setup(e,s,kind,time){
-    e.phase=kind;e.phaseLeft=time;e.targetX=s.player.x;e.targetY=s.player.y;
-    e.beamAngle=Math.atan2(s.player.y-e.y,s.player.x-e.x);
+  function setup(e,s,kind,time,target=s.player){
+    e.phase=kind;e.phaseLeft=time;e.targetX=target.x;e.targetY=target.y;
+    e.beamAngle=Math.atan2(target.y-e.y,target.x-e.x);
   }
   function chameleon(s,e,dt,a){
     if(e.phase==='aim'){
@@ -516,8 +550,11 @@ globalThis.FFS_DARK_MONSTERS=true;
       if(e.phaseLeft<=EPS)e.phase='walk';
       return;
     }
-    if(!e.wasMoving&&e.stun<=EPS&&e.reload<=EPS&&a.inside(s,e)&&a.dist(e,s.player)<160){
-      setup(e,s,'aim',a.rangedTiming.chameleon.aim);e.reload=types.chameleon.period;return;
+    if(!e.flashed&&!e.wasMoving&&e.stun<=EPS&&e.reload<=EPS&&a.inside(s,e)){
+      const target=a.scarecrowTarget(s,e)||s.player;
+      if(a.dist(e,target)<a.rangedTiming.chameleon.range){
+        setup(e,s,'aim',a.rangedTiming.chameleon.aim,target);e.reload=types.chameleon.period;return;
+      }
     }
     follow(s,e,dt,a,74);
   }
@@ -540,7 +577,7 @@ globalThis.FFS_DARK_MONSTERS=true;
       if((e.phaseLeft-=dt)<=EPS){lightning(s,e,a);e.phase='walk';}
       return;
     }
-    if(!e.wasMoving&&e.stun<=EPS&&e.reload<=EPS&&a.inside(s,e)&&actors(s,e,a).some(v=>a.dist(v,e)<a.rangedTiming.jelly.range)){
+    if(!e.flashed&&!e.wasMoving&&e.stun<=EPS&&e.reload<=EPS&&a.inside(s,e)&&actors(s,e,a).some(v=>a.dist(v,e)<a.rangedTiming.jelly.range)){
       setup(e,s,'aim',a.rangedTiming.jelly.aim);e.reload=types.jelly.period;return;
     }
     follow(s,e,dt,a,35);
@@ -550,7 +587,7 @@ globalThis.FFS_DARK_MONSTERS=true;
       if((e.phaseLeft-=dt)<=EPS){for(const v of actors(s,e,a))if(a.dist(v,e)<=8+v.r)hit(s,e,v,8,e.blue,a);e.phase='walk';}
       return;
     }
-    if(!e.wasMoving&&e.stun<=EPS&&e.reload<=EPS&&a.dist(s.player,e)<=13){setup(e,s,'aim',.22);e.reload=1.35;return;}
+    if(!e.flashed&&!e.wasMoving&&e.stun<=EPS&&e.reload<=EPS&&a.dist(s.player,e)<=13){setup(e,s,'aim',.22);e.reload=1.35;return;}
     follow(s,e,dt,a,4);
   }
   function turtle(s,e,dt,a){
@@ -568,7 +605,7 @@ globalThis.FFS_DARK_MONSTERS=true;
       }
       return;
     }
-    if(!e.wasMoving&&e.stun<=EPS&&a.inside(s,e)){
+    if(!e.flashed&&!e.wasMoving&&e.stun<=EPS&&a.inside(s,e)){
       if(s.t>=e.nextMeteor){setup(e,s,'aim',1);e.nextMeteor=s.t+6;return;}
       if(s.t>=e.nextQuake){setup(e,s,'quakeAim',.8);e.nextQuake=s.t+8;return;}
     }
@@ -657,12 +694,15 @@ globalThis.FFS_DARK_MONSTERS=true;
     }
     if(e.wasMoving)return;
     const d=a.face(e,s.player);
-    if(e.reload<=epsilon && d<=p.range+s.player.r && a.inside(s,e)){
-      e.beamAngle=Math.atan2(e.dy,e.dx);e.targetX=s.player.x;e.targetY=s.player.y;
+    const target=a.scarecrowTarget(s,e)||s.player;
+    const targetDistance=target===s.player?d:a.dist(e,target);
+    if(!e.flashed && e.reload<=epsilon && targetDistance<=p.range+target.r && a.inside(s,e)){
+      if(target!==s.player)a.face(e,target);
+      e.beamAngle=Math.atan2(e.dy,e.dx);e.targetX=target.x;e.targetY=target.y;
       e.phase='aim';e.phaseLeft=p.windup;e.reload=types[e.type].period;
     }else if(d>p.range*.63){
       const speed=e.id===s.aceId?Math.min(106,types[e.type].speed+Math.max(0,d-75)*1.4):types[e.type].speed;
-      e.x+=e.dx*speed*dt;e.y+=e.dy*speed*dt;
+      e.x+=e.dx*speed*dt*a.moveScale(e);e.y+=e.dy*speed*dt*a.moveScale(e);
     }
   }
   function moveSickle(s,shot,time,a){
@@ -693,8 +733,8 @@ globalThis.FFS_DARK_MONSTERS=true;
   const COMPANION_HEAL_RADIUS = 48;
   const AURA_PERIOD = 10;
   const rangedTiming={
-    gunner:{period:2.2,aim:.72,flight:.46},
-    chameleon:{aim:.65,length:500},
+    gunner:{period:2.2,aim:.72,flight:.46,range:128},
+    chameleon:{aim:.65,length:500,range:160},
     jelly:{aim:.6,range:82}
   };
   const classic=globalThis.FFSClassic;
@@ -711,6 +751,7 @@ globalThis.FFS_DARK_MONSTERS=true;
   const clamp = (v,lo,hi) => Math.max(lo,Math.min(hi,v));
   const dist = (a,b) => Math.hypot(a.x-b.x,a.y-b.y);
   const live = e => e && !e.dead && e.carriedBy == null;
+  const moveScale = e => e.stickySlow>EPS?.5:1;
   const inside = (s,e,pad=0) => e.x >= s.camera.x-pad && e.x <= s.camera.x+W+pad &&
     e.y >= s.camera.y-pad && e.y <= s.camera.y+H+pad;
   const find = (s,id) => s.enemies.find(e => e.id===id && !e.dead);
@@ -726,6 +767,7 @@ globalThis.FFS_DARK_MONSTERS=true;
       dx:-1,dy:0,phase:'walk',phaseLeft:0,reload:.4+random(s)*1.2,
       flight:0,slide:0,blue:false,ammoOwner:null,ammoHits:new Set(),
       stun:0,vx:0,vy:0,bankLeft:0,weakStacks:0,weakLeft:0,guardUntil:0,
+      airborne:0,airborneDuration:0,stickySlow:0,flashed:0,
       growth:0,inflate:0,invest:0,mult:1,supportCount:0,shieldLeft:0,shieldHp:0,breakupLeft:0,volatile:-1,spent:false,
       jealousId:null,biteTargetId:null,cargoId:null,carriedBy:null,bladeHits:new Set(),dead:false};
     s.enemies.push(e);
@@ -742,7 +784,7 @@ globalThis.FFS_DARK_MONSTERS=true;
         activations:0,warned:false,rammed:new Set()},
       fever:0,feverLeft:0,revives:heroId==='cleric'?1:0,
       camera:{x:-W/2,y:-H/2},player:{x:0,y:0,r:4,hp:100,maxHp:100,dx:1,dy:0,invuln:0},
-      enemies:[],shots:[],periods:{grow:21,heal:5.5,guard:2.2},
+      enemies:[],shots:[],scarecrow:null,scarecrowReadyAt:0,periods:{grow:21,heal:5.5,guard:2.2},
       pickups:[],nextPickupId:1,nextHerbAt:18,herbAngle:(seed>>>0)*2.3999632297,bossReward:null,
       cooldowns:{grow:7,heal:0,guard:0},
       stats:{kills:0,rams:0,bounces:0,coins:0,jackpots:0,bestMult:1,playerDamage:0},events:[]};
@@ -893,6 +935,7 @@ globalThis.FFS_DARK_MONSTERS=true;
       const former=find(s,s.aceId);
       s.qAt=s.t;s.away=0;s.aceId=s.manualAceId=pick.id;s.favorUntil=s.t+4;
       pick.breakupLeft=0;
+      pick.airborne=pick.stickySlow=pick.flashed=0;
       s.aimId=nextQ(s)?.id??null;
       callBossCrows(s,pick);
       const events=[event('manualLock',pick)];
@@ -941,6 +984,42 @@ globalThis.FFS_DARK_MONSTERS=true;
     if(!ammo||ammo.carriedBy!==host.id)return null;
     ammo.carriedBy=null;ammo.x=host.x;ammo.y=host.y;ammo.edibleAt=s.t+.4;
     return ammo;
+  }
+  function interruptAttack(s,e) {
+    if(e.phase==='walk')return;
+    if(e.cargoId!=null)dropCargo(s,e);
+    e.phase='walk';e.phaseLeft=0;e.biteTargetId=null;
+    e.reload=Math.min(e.reload,.35);
+  }
+  function controlTargets(s,source,skill) {
+    return s.enemies.filter(e=>live(e)&&e.id!==s.aceId&&e.flight<=EPS&&!e.bankLeft&&
+      (skill.id!=='bubbleBurst'||e.type!=='turtle')&&dist(source,e)<=skill.radius+e.r);
+  }
+  function controlTick(s) {
+    for(const cast of s.controlCasts){
+      if(cast.landed||s.t+EPS<cast.impactAt)continue;
+      cast.landed=true;
+      const {skill,duration}=cast;
+      for(const e of controlTargets(s,cast,skill)){
+        if(skill.id==='stickyTrap'){
+          e.stickySlow=Math.max(e.stickySlow,e.type==='turtle'?duration*.5:duration);
+        }else{
+          interruptAttack(s,e);
+          if(skill.id==='bubbleBurst'){
+            e.airborne=e.airborneDuration=duration;
+          }else e.flashed=Math.max(e.flashed,e.type==='turtle'?duration*.5:duration);
+        }
+      }
+    }
+    s.controlCasts=s.controlCasts.filter(cast=>s.t<cast.impactAt+cast.after);
+    for(const skill of globalThis.FFSProgress.controlSkills){
+      const readyAt=s.controlReadyAt[skill.id];
+      if(readyAt==null||s.t+EPS<readyAt||!controlTargets(s,s.player,skill).length)continue;
+      const rank=s.upgradeRanks[skill.id]-1;
+      s.controlReadyAt[skill.id]=s.t+skill.interval[rank];
+      s.controlCasts.push({skill,x:s.player.x,y:s.player.y,at:s.t,impactAt:s.t+skill.landing,
+        duration:skill.duration[rank],after:skill.id==='stickyTrap'?.65:.24,landed:false});
+    }
   }
   function defeat(s,e,sourceId) {
     if(e.dead)return false;
@@ -1006,6 +1085,29 @@ globalThis.FFS_DARK_MONSTERS=true;
   function explodeFrog(s,e,blue){
     if(!defeat(s,e,null))return;
     blast(s,e,e.id,27+3*e.growth,60,'blast',blue);
+  }
+  function canAimAtScarecrow(s,e,decoy) {
+    if(e.id===s.aceId||!live(e)||!inside(s,e))return false;
+    const fixedRange=e.type==='gunner'||e.type==='chameleon';
+    const range=fixedRange?rangedTiming[e.type].range:ranged?.patterns[e.type]?.range;
+    return range!=null&&dist(e,decoy)<range+(e.type==='chameleon'?0:decoy.r);
+  }
+  function scarecrowTarget(s,e) {
+    const decoy=s.scarecrow;
+    return decoy&&decoy.until>s.t&&canAimAtScarecrow(s,e,decoy)?decoy:null;
+  }
+  function scarecrowTick(s) {
+    const rank=s.upgradeRanks.scarecrow;
+    if(!rank)return;
+    if(s.scarecrow&&s.scarecrow.until<=s.t+EPS)s.scarecrow=null;
+    if(s.scarecrow||s.t+EPS<s.scarecrowReadyAt)return;
+    const p=s.player,card=globalThis.FFSProgress.scarecrowCard;
+    const decoy={x:p.x+p.dx*48,y:p.y+p.dy*48,r:4,until:s.t+card.duration[rank-1]};
+    const ready=s.enemies.some(e=>e.phase==='walk'&&e.reload<=.5&&e.stun<=EPS&&e.airborne<=EPS&&
+      e.flashed<=EPS&&e.flight<=EPS&&e.slide<=EPS&&!e.bankLeft&&canAimAtScarecrow(s,e,decoy));
+    if(!ready)return;
+    s.scarecrow=decoy;s.scarecrowReadyAt=s.t+card.interval[rank-1];
+    emit(s,'scarecrowPlace',decoy);
   }
   function skillTick(s,ace) {
     const cd=s.cooldowns,beforeHeal=cd.heal,beforeGuard=cd.guard;
@@ -1130,7 +1232,7 @@ globalThis.FFS_DARK_MONSTERS=true;
     }
   }
   function eligibleAmmo(s,host){
-    const choices=s.enemies.filter(e=>live(e)&&e!==host&&e.type!=='pelican'&&e.type!=='turtle'&&e.flight<=EPS&&!e.bankLeft&&
+    const choices=s.enemies.filter(e=>live(e)&&e!==host&&e.type!=='pelican'&&e.type!=='turtle'&&e.airborne<=EPS&&e.flight<=EPS&&!e.bankLeft&&
       s.t>=(e.edibleAt||0)&&cone(host,e,Math.cos(35*Math.PI/180),55+e.r));
     const priority=e=>e.type==='puffer'&&e.inflate?0:e.type==='bomber'?1:e.type==='puffer'?2:
       e.type==='saw'?3:4;
@@ -1205,7 +1307,7 @@ globalThis.FFS_DARK_MONSTERS=true;
     if(e.phase!=='active')return;
     const saw=e.type==='saw',crow=e.type==='crow';
     const speed=saw?128:crow?74:0;
-    if(!moving){e.x+=e.dx*speed*DT;e.y+=e.dy*speed*DT;}
+    if(!moving){e.x+=e.dx*speed*DT*moveScale(e);e.y+=e.dy*speed*DT*moveScale(e);}
     contactAttack(s,e,saw?e.r+3:crow?12:e.r+2,saw?36:crow?6:4);
     if(e.phaseLeft<=EPS)e.phase='walk';
   }
@@ -1242,11 +1344,11 @@ globalThis.FFS_DARK_MONSTERS=true;
   }
   function walk(s,e,ace,goal){
     const d=face(e,goal),type=e.type;
-    if(type==='pelican'&&e.reload<=EPS&&inside(s,e)){
+    if(!e.flashed&&type==='pelican'&&e.reload<=EPS&&inside(s,e)){
       // Turn toward a nearby payload even if it is not on the line to the player.
       let potential=null,best=Infinity;
       for(const other of s.enemies){
-        if(!live(other)||other===e||other.type==='pelican'||other.type==='turtle'||other.flight||other.bankLeft||s.t<(other.edibleAt||0))continue;
+        if(!live(other)||other===e||other.type==='pelican'||other.type==='turtle'||other.airborne>EPS||other.flight||other.bankLeft||s.t<(other.edibleAt||0))continue;
         const distance=dist(e,other);
         if(distance>54+other.r)continue;
         const score=distance+(other.type==='puffer'&&other.inflate?0:other.type==='bomber'?70:other.type==='puffer'?100:150);
@@ -1256,17 +1358,20 @@ globalThis.FFS_DARK_MONSTERS=true;
         face(e,potential);e.phase='inhale';e.phaseLeft=.42;e.reload=5;return;
       }
     }
-    const range={gunner:128,saw:60,bomber:16,crow:e.jealousId?14:9,puffer:9,pelican:0}[type];
-    if(type!=='pelican'&&e.reload<=EPS&&d<=range+goal.r&&inside(s,e)){
-      e.phase='aim';e.targetX=goal.x;e.targetY=goal.y;e.biteTargetId=e.jealousId;
+    const range={gunner:rangedTiming.gunner.range,saw:60,bomber:16,crow:e.jealousId?14:9,puffer:9,pelican:0}[type];
+    const target=(type==='gunner'&&scarecrowTarget(s,e))||goal;
+    const targetDistance=target===goal?d:dist(e,target);
+    if(!e.flashed&&type!=='pelican'&&e.reload<=EPS&&targetDistance<=range+target.r&&inside(s,e)){
+      if(target!==goal)face(e,target);
+      e.phase='aim';e.targetX=target.x;e.targetY=target.y;e.biteTargetId=e.jealousId;
       e.phaseLeft={gunner:rangedTiming.gunner.aim,saw:.55,bomber:.9,crow:.18,puffer:.22}[type];
       e.reload=e.biteTargetId!=null?.9:TYPES[type].period;return;
     }
-    if(type==='gunner'&&d<32){e.x-=e.dx*9*DT;e.y-=e.dy*9*DT;return;}
+    if(type==='gunner'&&d<32){e.x-=e.dx*9*DT*moveScale(e);e.y-=e.dy*9*DT*moveScale(e);return;}
     if(d<=(type==='gunner'?48:type==='pelican'?23:3))return;
     let speed=e.jealousId!=null?67:TYPES[type].speed;
     if(e.id===s.aceId&&d>75)speed=Math.min(106,speed+(d-75)*1.4);
-    e.x+=e.dx*speed*DT;e.y+=e.dy*speed*DT;
+    e.x+=e.dx*speed*DT*moveScale(e);e.y+=e.dy*speed*DT*moveScale(e);
   }
   function moveEnemies(s,ace,start) {
     updateJealousFlock(s,ace);
@@ -1276,7 +1381,8 @@ globalThis.FFS_DARK_MONSTERS=true;
       const flying=e.flight>EPS;
       e.wasMoving=flying||e.bankLeft>0||e.slide>EPS;
       e.reload=Math.max(0,e.reload-DT);
-      if(e.volatile>=0){
+      if(e.airborne>EPS)continue;
+      if(e.volatile>=0&&!e.flashed){
         e.volatile-=DT;
         if(e.volatile<=EPS){e.volatile=-1;e.spent=true;blast(s,e,e.id,45,58,'overgrow',false);}
       }
@@ -1286,12 +1392,12 @@ globalThis.FFS_DARK_MONSTERS=true;
         if(e.ammoOwner!=null){
           ammoImpact(s,e,!e.bankLeft);
           if(!e.bankLeft)e.ammoOwner=null;
-        }else if(e.stun<=EPS&&e.phase!=='walk'){
+        }else if(!e.flashed&&e.stun<=EPS&&e.phase!=='walk'){
           if(ranged?.types[e.type])ranged.update(s,e,DT,api);
           else if(classic?.types[e.type])classic.update(s,e,DT,api);
           else committedAttack(s,e,true);
         }
-        if(e.type==='snail')classic.afterMotion(s,e,old);
+        if(!e.flashed&&e.type==='snail')classic.afterMotion(s,e,old);
         continue;
       }
       if(flying){
@@ -1305,7 +1411,7 @@ globalThis.FFS_DARK_MONSTERS=true;
       // A committed attack has a known trajectory. Resolve its swept ram before its hit/fuse.
       const held=e.stun>EPS;
       if(!e.wasMoving&&(held||e.phase!=='walk')){
-        const rush=!held&&e.phase==='active'?(e.type==='saw'?128:e.type==='crow'?74:0):0;
+        const rush=!held&&e.phase==='active'?(e.type==='saw'?128:e.type==='crow'?74:0)*moveScale(e):0;
         if(tryRam(s,e,start,old,e.x+e.dx*rush*DT,e.y+e.dy*rush*DT))continue;
       }
       if(e.slide>EPS)advanceSlide(e);
@@ -1316,8 +1422,8 @@ globalThis.FFS_DARK_MONSTERS=true;
       else if(!e.wasMoving)walk(s,e,ace,chooseGoal(s,e,ace));
       if(!live(e))continue;
       const ram=tryRam(s,e,start,old,e.x,e.y);
-      if(e.type==='snail')classic.afterMotion(s,e,old);
-      if(!ram&&!held&&s.aura.remaining<=EPS&&touchTime(s.player,start,e,old,e.x,e.y,0)!==Infinity)
+      if(!e.flashed&&e.type==='snail')classic.afterMotion(s,e,old);
+      if(!e.flashed&&!ram&&!held&&s.aura.remaining<=EPS&&touchTime(s.player,start,e,old,e.x,e.y,0)!==Infinity)
         hurtPlayer(s,e.id,e.type==='turtle'?16:e.type==='puffer'?4:6,false);
     }
   }
@@ -1463,7 +1569,7 @@ globalThis.FFS_DARK_MONSTERS=true;
       let eater=null;
       if(item.kind==='herb'){
         for(const e of s.enemies){
-          if(!live(e)||e.type==='turtle'||e.flight>EPS||e.bankLeft>0||e.guardUntil>s.t)continue;
+          if(!live(e)||e.type==='turtle'||e.airborne>EPS||e.flight>EPS||e.bankLeft>0||e.guardUntil>s.t)continue;
           const start=enemyStarts?.get(e.id)||e;
           const entry=projectileEntry(item,start,start.x-e.x,start.y-e.y);
           if(entry<time){time=entry;eater=e;}
@@ -1503,6 +1609,9 @@ globalThis.FFS_DARK_MONSTERS=true;
       if(s.feverLeft<=EPS){s.feverLeft=0;s.fever=0;}
     }
     for(const e of s.enemies){
+      e.airborne=e.airborne>DT+EPS?e.airborne-DT:0;
+      e.stickySlow=e.stickySlow>DT+EPS?e.stickySlow-DT:0;
+      e.flashed=e.flashed>DT+EPS?e.flashed-DT:0;
       e.breakupLeft=Math.max(0,e.breakupLeft-DT);
       e.weakLeft=Math.max(0,e.weakLeft-DT);
       if(e.weakLeft<=EPS)e.weakStacks=0;
@@ -1519,7 +1628,7 @@ globalThis.FFS_DARK_MONSTERS=true;
     const vx=(p.x-W/2-c.x)*8,vy=(p.y-H/2-c.y)*8;
     c.x+=vx*DT;c.y+=vy*DT;
     const ace=updateLeader(s,DT);
-    skillTick(s,ace);moveEnemies(s,ace,start);moveShots(s);
+    controlTick(s);scarecrowTick(s);skillTick(s,ace);moveEnemies(s,ace,start);moveShots(s);
     if(s.roster!=='six')classic.effects?.(s,DT,api);
     if(p.hp<=0&&s.revives>0&&!s.bossReward){
       s.revives--;p.hp=Math.ceil(p.maxHp*.5);p.invuln=1.5;
@@ -1554,8 +1663,8 @@ globalThis.FFS_DARK_MONSTERS=true;
     }
     return s.events;
   }
-  const api={addEnemy,random,live,inside,find,dist,face,cone,hurtEnemy,hurtPlayer,rangedTiming,
-    emit,blast,defeat,advanceProjectile};
+  const api={addEnemy,random,live,inside,find,dist,face,cone,hurtEnemy,hurtPlayer,rangedTiming,moveScale,
+    emit,blast,defeat,advanceProjectile,scarecrowTarget};
   const rosterTypes=globalThis.FFS_ROSTER==='classic'
     ? Object.fromEntries(Object.entries(TYPES).filter(([type])=>!['crow','puffer','pelican'].includes(type)&&!ranged?.types[type]))
     : TYPES;
@@ -1774,6 +1883,24 @@ globalThis.FFS_DARK_MONSTERS=true;
       if(!reduce && Math.cos(phase*.42)>.985)
         rect(g,x-2,y-5-lift,1,1,'#e5ffff');
     }
+  }
+  function drawScarecrow(g,decoy,camera) {
+    if(!decoy)return;
+    const x=Math.round(decoy.x-camera.x),y=Math.round(decoy.y-camera.y);
+    shadow(g,x,y+1,8);
+    ring(g,x,y,10,4,'#e6bf6a',true);
+    rect(g,x-1,y-18,2,19,'#68462e');
+    rect(g,x-1,y-11,1,11,'#c99655');
+    rect(g,x-9,y-13,18,3,'#9c7545');
+    rect(g,x-8,y-14,16,2,'#f0c680');
+    rect(g,x-4,y-13,8,6,'#9c5549');
+    rect(g,x-3,y-13,6,2,'#ef977a');
+    rect(g,x-4,y-21,8,7,'#f4d68b');
+    rect(g,x-3,y-23,6,3,'#a87749');
+    rect(g,x-6,y-21,12,2,'#d09e5d');
+    rect(g,x-2,y-18,1,1,'#362b2d');
+    rect(g,x+1,y-18,1,1,'#362b2d');
+    rect(g,x-1,y-16,2,1,'#8b543e');
   }
   function groundRecovery(g,pickups,camera,time,reduce) {
     for(const drop of pickups){
@@ -2264,6 +2391,50 @@ globalThis.FFS_DARK_MONSTERS=true;
       line(g,tx,ty,tx-cap*dx-cap*dy,ty-cap*dy+cap*dx,tone.hot);
     }
   }
+  const controlColors={bubbleBurst:'#95e9ff',stickyTrap:'#bee678',flashBurst:'#fff0af'};
+  function controlEffects(g,state,c,reduce){
+    for(const cast of state.controlCasts){
+      const {id,radius}=cast.skill, color=controlColors[id];
+      const x=cast.x-c.x,y=cast.y-c.y;
+      const travel=Math.min(1,(state.t-cast.at)/(cast.impactAt-cast.at));
+      const fade=1-Math.max(0,state.t-cast.impactAt)/cast.after;
+      const count=id==='bubbleBurst'?10:id==='stickyTrap'?7:8;
+      g.save();
+      if(!cast.landed){
+        if(reduce){g.globalAlpha=.5;ring(g,x,y,radius,radius,color,true);}
+        else{
+          for(let i=0;i<count;i++){
+            const angle=i*TAU/count+.3, distance=radius*(.58+.32*(i%3)/2)*travel;
+            const bx=x+Math.cos(angle)*distance, by=y+Math.sin(angle)*distance;
+            const drop=by-7-Math.sin(Math.PI*travel)*17;
+            rect(g,bx-2,by-1,4,2,'#142129');
+            if(id==='bubbleBurst'){
+              ring(g,bx,drop,4,4,color);
+              rect(g,bx-2,drop-2,1,1,'#eafaff');
+            }else{
+              rect(g,bx-2,drop-2,5,4,color);
+              rect(g,bx-1,drop-1,2,2,'#f4f9cf');
+            }
+          }
+        }
+      }else{
+        g.globalAlpha=Math.max(0,fade)*.72;
+        ring(g,x,y,radius,radius,color,true);
+        for(let i=0;i<count;i++){
+          const angle=i*TAU/count+.3, distance=radius*(.58+.32*(i%3)/2);
+          const px=x+Math.cos(angle)*distance,py=y+Math.sin(angle)*distance;
+          if(id==='stickyTrap'){
+            rect(g,px-5,py-2,10,4,'#587a49');
+            rect(g,px-3,py-2,6,3,color);
+          }else if(id==='flashBurst'){
+            line(g,px-3,py,px+3,py,color);
+            line(g,px,py-3,px,py+3,color);
+          }else ring(g,px,py-4,3,3,color);
+        }
+      }
+      g.restore();
+    }
+  }
   function warning(g,e,c,time) {
     const x=e.x-c.x,y=e.y-c.y,tone=e.blue?counter:e.type==='chameleon'||e.type==='jelly'?artillery:hazard;
     const dx=e.dx||0,dy=e.dy||0;
@@ -2489,6 +2660,8 @@ globalThis.FFS_DARK_MONSTERS=true;
       groundAt(g,c);
       groundGems(g,state.gems||[],c,time,reduce);
       groundRecovery(g,state.pickups||[],c,time,reduce);
+      drawScarecrow(g,state.scarecrow,c);
+      controlEffects(g,state,c,reduce);
       const visible=state.enemies.filter(e=>!e.dead&&e.carriedBy==null&&e.x>c.x-56&&e.x<c.x+W+56&&e.y>c.y-56&&e.y<c.y+H+56);
       // Draw all safe warnings first. A second, unrelated red threat stays readable in an overlap.
       for(const blue of [true,false]){
@@ -2566,15 +2739,21 @@ globalThis.FFS_DARK_MONSTERS=true;
         }
         const sc=actorScale(e);
         shadow(g,x,y+5*sc,Math.round((e.type==='bomber'?6:8)*sc));
-        const lift=e.flight>0||e.bankLeft>0?2:0;
+        const bubbleLift=e.airborne>0
+          ? (reduce?8:Math.round(12*Math.min(1,e.airborne*9,(e.airborneDuration-e.airborne)*16+.35))) : 0;
+        const lift=bubbleLift+(e.flight>0||e.bankLeft>0?2:0);
+        if(e.stickySlow>0){
+          rect(g,x-6*sc,y+3,12*sc,2,'#587a49');
+          rect(g,x-3*sc,y+3,6*sc,2,controlColors.stickyTrap);
+        }
         if(e.shieldLeft>0)shieldBubble(g,x,y-lift,sc,e.shieldLeft);
         if(e.id===state.aimId && e.id!==state.manualAceId && x>=0 && x<W && y>=0 && y<H)
           aimBrackets(g,x,y-lift,sc);
-        enemyArt(g,e,x,y,sc,time,reduce,monsters);
+        enemyArt(g,e,x,y-bubbleLift,sc,time,reduce,monsters);
         const ammo=e.cargoId==null?null:state.enemies.find(unit=>unit.id===e.cargoId);
         const box=globalThis.FFS_DARK_MONSTERS===true&&hasMonsterSheet(monsters,e.type)?darkAnchor(monsters,e.type):null;
         const anchorShift=box?(21-(box.bottom+1)/2)*sc:0;
-        specialTag(g,e,x,y+anchorShift,sc,ammo,reduce?0:time,monsters);
+        specialTag(g,e,x,y+anchorShift-bubbleLift,sc,ammo,reduce?0:time,monsters);
         const top=box?y+(4-(box.bottom-box.top+1)/2)*sc-lift:
           y-(patterns[e.type]&&!hasMonsterSheet(monsters,e.type)?art(e.type).height*.5+3:19)*sc-lift;
         if(e.id===state.aceId){
@@ -2585,6 +2764,12 @@ globalThis.FFS_DARK_MONSTERS=true;
         } else if(e.phase==='aim') tiny(g,'!',x-1,top-5,e.blue?counter.light:'#ffba91');
         if(e.type==='turtle'&&e.id!==state.aceId){
           rect(g,x-14,top-1,28,3,C.ink);rect(g,x-13,top,26*Math.max(0,e.hp/e.maxHp),1,e.blue?counter.hot:hazard.hot);
+        }
+        if(e.airborne>0)ring(g,x,y+3-bubbleLift,Math.max(7,e.r+2),3,controlColors.bubbleBurst);
+        if(e.flashed>0){
+          const ix=x+9*sc, iy=top-4;
+          line(g,ix-3,iy,ix+3,iy,controlColors.flashBurst);
+          line(g,ix,iy-3,ix,iy+3,controlColors.flashBurst);
         }
         if(e.stun>.02 && !lift){
           rect(g,x+4,top,2,1,'#ffe78c');rect(g,x-3,top-2,1,1,'#ffe78c');
@@ -2958,7 +3143,7 @@ SOFTWARE.
     scorpion:[1080,215,.065,'triangle'],cobra:[360,78,.095,'sawtooth'],bat:[240,600,.16,'triangle'],
     guard:[340,125,.095,'sine'],wallBounce:[800,1320,.09,'triangle'],
     grow:[410,740,.2,'triangle'], heal:[550,780,.12,'sine'], blast:[105,32,.17,'sawtooth'],
-    companionHeal:[830,1060,.14,'sine'],recoveryPick:[610,945,.16,'sine'],
+    scarecrowPlace:[360,540,.11,'triangle'],companionHeal:[830,1060,.14,'sine'],recoveryPick:[610,945,.16,'sine'],
     overgrow:[130,34,.25,'sawtooth'], jackpot:[660,1320,.27,'triangle'], hurt:[178,78,.11,'triangle'],
     gemPick:[790,1030,.07,'sine'],levelUp:[520,1250,.26,'triangle'],shield:[520,720,.12,'sine'],shieldBlock:[800,320,.13,'triangle'] };
   const previousTone = {};
@@ -3041,6 +3226,7 @@ SOFTWARE.
       <div class="dialog-section"><h3>보스전</h3><p>4분 15초에 거북이가 ${names.bomber}를 소환합니다. 심지가 타는 동안 배리어로 밀어 거북이 곁에서 터뜨리세요. 5분 뒤에도 보스가 살아 있으면 결전이 이어집니다.</p></div>
       ${expanded?`<div class="dialog-section"><h3>편애로 팀킬 만들기</h3><p>보스를 Q로 지정하면 근처 ${names.crow}가 보스에게 달려듭니다. E로 지원하면 추격이 연장됩니다. 일반 리더는 같은 개체에 E가 세 번 이상 성공하고 몸값이 ×4 이상이거나 한 번이라도 성장했을 때부터 질투 대상이 됩니다.</p><p>부푼 복어를 ${names.pelican} 부리 앞에 두면 삼켜 발사하고, 착탄 지점에 가시가 퍼집니다.</p></div>`:''}
       <div class="dialog-section"><h3>내 체력 회복</h3><p>리더에게 3칸 안에서 E를 쓰면 초록 치유선을 따라 내 체력도 8 회복합니다. ‘동반 치유 강화’를 고를 때마다 회복량이 4씩 늘어납니다.</p><p>체력 한 칸은 25입니다. 몸값 ×4 이상이거나 E 지원·성장을 합쳐 세 번 받은 리더가 팀킬로 쓰러지면 작은 하트가 떨어집니다. 보스의 큰 하트는 두 칸을 회복합니다. 초록 약초는 먼저 밟는 쪽이 차지하니 Space로 적을 밀어내고 한 칸을 회복하세요.</p></div>
+      <div class="dialog-section"><h3>레벨업 방해 카드</h3><p>물방울은 적을 띄워 붙잡고, 끈끈이는 이동을 늦추고, 섬광은 잠시 공격을 끊습니다. 주변에 적이 있으면 자동으로 던지며 지정한 리더는 효과에서 제외됩니다. 띄운 적도 다른 적의 공격에 맞습니다.</p><p>허수아비는 원거리 적이 사격을 준비할 때 전방 3칸에 설치됩니다. 새 조준을 허수아비 쪽으로 돌려 적끼리 맞도록 유도할 수 있습니다.</p></div>
       <div class="dialog-section"><h3>보석과 몸값</h3><p>팀킬로 떨어진 파란 보석을 주우면 레벨업하고 세 가지 유틸 중 하나를 고릅니다. 몸값이 높은 리더에게 다른 적의 막타가 들어가면 잭팟을 얻습니다.</p></div>
       <div class="actions"><button class="primary" id="close-help">알겠어요</button></div>`,'close-help');
     get('close-help').onclick=closeHelp;

@@ -151,10 +151,10 @@ dialog{color:var(--ink);background:#202431;border:1px solid #656273;border-radiu
         <summary>패치노트 <time datetime="2026-12-02">2026.12.02</time></summary>
         <div class="patch-copy">
           <h2>12월 2일 · 1쿠션 볼링 킥</h2>
-          <p>Space로 찬 적이 화면 벽에서 한 번 튕깁니다. 반사된 적은 남은 거리만큼 날아가며, 돌아오는 길에 다른 적을 맞혀도 연쇄 밀침이 발생합니다. 모서리는 한 번으로 계산합니다. 킥의 벽 충돌은 0.25초 기절을 줍니다.</p>
+          <p>Space로 찬 적은 화면 벽까지 날아갑니다. 도중에 다른 일반 적을 맞히면 둘 다 벽까지 밀려납니다. 벽에 닿으면 한 번 튕겨 최대 1칸 되돌아오며, 돌아오는 길에도 연쇄 밀침이 발생합니다. 모서리는 한 번으로 계산합니다. 킥의 벽 충돌은 0.25초 기절을 줍니다.</p>
           <h2>12월 1일 · 전방 볼링 킥과 몬스터 보복</h2>
           <ul>
-            <li><strong>Space · 볼링 킥</strong> · 바라보는 쪽 110°, 3.25칸 안의 적을 4.5칸 날립니다. 부딪힌 적도 밀려나고 경직됩니다. 부푼 복어와 점화된 두꺼비는 리더여도 배달할 수 있습니다.</li>
+            <li><strong>Space · 볼링 킥</strong> · 바라보는 쪽 110°, 3.25칸 안의 적을 걷어차는 전방 킥이 추가됐습니다. 부딪힌 적도 밀려나고 경직됩니다. 부푼 복어와 점화된 두꺼비는 리더여도 배달할 수 있습니다.</li>
             <li><strong>보복</strong> · 일반 몬스터는 다른 몬스터에게 피해를 입으면 약 4.5초간 가해자를 노립니다. 보스와 질투 중인 까마귀는 고유 행동이 우선됩니다.</li>
             <li><strong>질투와 팽창</strong> · 일반 리더는 E 지원 한 번 또는 몸값 ×2부터 까마귀의 질투 대상이 됩니다. 복어는 E 두 번으로 최대 팽창합니다.</li>
           </ul>
@@ -221,7 +221,7 @@ dialog{color:var(--ink);background:#202431;border:1px solid #656273;border-radiu
         <div class="manual-commands" aria-label="직접 지시">
           <button type="button" id="pin" aria-keyshortcuts="Q"><kbd>Q</kbd><span><b id="pin-label">리더 지정</b><small id="pin-target">후보 탐색 중</small></span></button>
           <button type="button" id="support" aria-keyshortcuts="E" title="리더를 지원합니다. 3칸 안에서 사용하면 내 체력도 회복합니다."><kbd>E</kbd><span><b id="support-label">현장 지원</b><small id="support-state">준비</small></span></button>
-          <button type="button" id="guard" aria-keyshortcuts="Space" title="전방의 적을 걷어찹니다. 화면 벽에서 한 번 튕기며, 맞은 적도 연쇄로 밀려납니다. 리더도 부푼 복어나 점화된 두꺼비라면 찰 수 있습니다."><kbd>Space</kbd><span><b>1쿠션 볼링 킥</b><small id="guard-state">준비</small></span></button>
+          <button type="button" id="guard" aria-keyshortcuts="Space" title="전방의 적을 화면 벽까지 걷어찹니다. 부딪힌 적도 벽까지 밀려나며, 벽에서 한 번 튕깁니다. 리더도 부푼 복어나 점화된 두꺼비라면 찰 수 있습니다."><kbd>Space</kbd><span><b>1쿠션 볼링 킥</b><small id="guard-state">준비</small></span></button>
         </div>
         <div class="cooldowns" aria-label="리더 성장과 피버"><div data-cd="grow">리더 성장 <b></b><i></i></div><div id="fever-meter">피버 <b></b><i></i></div></div>
       </div>
@@ -754,7 +754,7 @@ globalThis.FFS_DARK_MONSTERS=true;
   'use strict';
   const W = 384, H = 216, DT = 1 / 60, EPS = 1e-7;
   const KICK_RADIUS = 52, KICK_ANGLE = 55*Math.PI/180;
-  const KICK_DISTANCE = 72, CHAIN_DISTANCE = 32;
+  const BOWLING_SPEED = 360, REBOUND_DISTANCE = 16;
   const HP_PER_CELL = 25;
   // Two support steps retain the size, bounty and spike volley of the old full charge.
   const PUFFER_POWER = [0, 1, 3];
@@ -1213,9 +1213,9 @@ globalThis.FFS_DARK_MONSTERS=true;
   function kickable(s,e) {
     return e.id!==s.aceId || (e.type==='puffer'&&e.inflate>0) || (e.type==='bomber'&&e.phase==='aim');
   }
-  function launchPin(s,e,roll,dx,dy,travel,stun) {
+  function launchPin(s,e,roll,dx,dy,stun) {
     roll.pushed.add(e.id);
-    e.bowling={roll,dx,dy,left:travel,speed:travel/.2,cushions:1};
+    e.bowling={roll,dx,dy,returnLeft:Infinity}; // The outbound leg ends at the live screen edge.
     e.flight=e.slide=e.bankLeft=0;
     e.vx=e.vy=0;e.ammoOwner=null;
     e.stun=Math.max(e.stun,stun);
@@ -1226,7 +1226,7 @@ globalThis.FFS_DARK_MONSTERS=true;
     const p=s.player,roll={pushed:new Set()};
     for(const e of s.enemies){
       if(live(e)&&kickable(s,e)&&cone(p,e,Math.cos(KICK_ANGLE),KICK_RADIUS))
-        launchPin(s,e,roll,p.dx,p.dy,KICK_DISTANCE,.4);
+        launchPin(s,e,roll,p.dx,p.dy,.4);
     }
     s.cooldowns.guard=s.periods.guard;
     return [{...event('guard',p,roll.pushed.size),radius:KICK_RADIUS,halfAngle:KICK_ANGLE}];
@@ -1243,7 +1243,7 @@ globalThis.FFS_DARK_MONSTERS=true;
       if(e.bowling){
         b.x=clamp(e.x,s.camera.x+b.r,s.camera.x+s.w-b.r);
         b.y=clamp(e.y,s.camera.y+b.r,s.camera.y+s.h-b.r);
-        b.vx=e.bowling.dx*e.bowling.speed;b.vy=e.bowling.dy*e.bowling.speed;
+        b.vx=e.bowling.dx*BOWLING_SPEED;b.vy=e.bowling.dy*BOWLING_SPEED;
       }
       bodies.push(b);
     }
@@ -1260,13 +1260,16 @@ globalThis.FFS_DARK_MONSTERS=true;
       for(const b of bodies){
         const motion=b.e.bowling;
         if(!motion||!live(b.e))continue;
-        consider(motion.left/motion.speed,2,b);
+        consider(motion.returnLeft/BOWLING_SPEED,2,b);
         const tx=timeToEdge(b.x,b.vx,s.camera.x+b.r,s.camera.x+s.w-b.r);
         const ty=timeToEdge(b.y,b.vy,s.camera.y+b.r,s.camera.y+s.h-b.r);
         const wall=Math.min(tx,ty);
         consider(wall,1,b,null,tx<=wall+EPS,ty<=wall+EPS);
         for(const other of bodies){
           if(other===b||!live(other.e))continue;
+          // Pins from the same kick can share a lane, including on the rebound.
+          // A swollen puffer still bursts when it runs into another moving pin.
+          if(motion.roll.pushed.has(other.e.id)&&!(b.e.type==='puffer'&&b.e.inflate>0))continue;
           const rx=(b.vx-other.vx)*left,ry=(b.vy-other.vy)*left;
           // Co-moving or separating pins must not bump merely because they overlap.
           const toward=(other.x-b.x)*rx+(other.y-b.y)*ry;
@@ -1280,7 +1283,7 @@ globalThis.FFS_DARK_MONSTERS=true;
         b.x+=b.vx*dt;b.y+=b.vy*dt;
         if(b.e.bowling){
           b.e.x=b.x;b.e.y=b.y;
-          b.e.bowling.left=Math.max(0,b.e.bowling.left-b.e.bowling.speed*dt);
+          b.e.bowling.returnLeft=Math.max(0,b.e.bowling.returnLeft-BOWLING_SPEED*dt);
         }
       }
       left-=dt;
@@ -1292,13 +1295,14 @@ globalThis.FFS_DARK_MONSTERS=true;
           other.x=clamp(other.x,s.camera.x+other.r,s.camera.x+s.w-other.r);
           other.y=clamp(other.y,s.camera.y+other.r,s.camera.y+s.h-other.r);
           other.e.x=other.x;other.e.y=other.y;
-          launchPin(s,other.e,motion.roll,motion.dx,motion.dy,CHAIN_DISTANCE,.25);
-          other.vx=motion.dx*other.e.bowling.speed;other.vy=motion.dy*other.e.bowling.speed;
+          launchPin(s,other.e,motion.roll,motion.dx,motion.dy,.25);
+          other.vx=motion.dx*BOWLING_SPEED;other.vy=motion.dy*BOWLING_SPEED;
         }
         emit(s,'bowlingHit',other.e,0,e.id);
         if(e.type==='puffer'&&e.inflate>0)burst(s,e,null,e.blue);
-      }else if((xWall||yWall)&&motion.cushions>0){
-        motion.cushions--;
+        else if(kickable(s,other.e))continue;
+      }else if((xWall||yWall)&&motion.returnLeft===Infinity){
+        motion.returnLeft=REBOUND_DISTANCE;
         if(xWall){motion.dx=-motion.dx;b.vx=-b.vx;}
         if(yWall){motion.dy=-motion.dy;b.vy=-b.vy;}
         e.stun=Math.max(e.stun,.25);e.guardUntil=Math.max(e.guardUntil,s.t+.25);
@@ -1306,7 +1310,7 @@ globalThis.FFS_DARK_MONSTERS=true;
         spark.x=b.x+(xWall?(b.vx<0?b.r:-b.r):0);
         spark.y=b.y+(yWall?(b.vy<0?b.r:-b.r):0);
         s.events.push(spark);
-        if(motion.left>EPS)continue;
+        continue;
       }
       e.bowling=null;b.vx=b.vy=0;
     }
@@ -1548,6 +1552,11 @@ globalThis.FFS_DARK_MONSTERS=true;
         e.volatile-=DT;
         if(e.volatile<=EPS){e.volatile=-1;e.spent=true;blast(s,e,e.id,45,58,'overgrow',false);}
       }
+      if(e.bowling){
+        e.stun=Math.max(0,e.stun-DT);
+        if(e.type==='bomber'&&e.phase==='aim')committedAttack(s,e,true);
+        continue;
+      }
       if(e.bankLeft>0){
         e.stun=Math.max(0,e.stun-DT);
         advanceBank(s,e,DT);
@@ -1737,7 +1746,7 @@ globalThis.FFS_DARK_MONSTERS=true;
       let eater=null;
       if(item.kind==='herb'){
         for(const e of s.enemies){
-          if(!live(e)||e.type==='turtle'||e.airborne>EPS||e.flight>EPS||e.bankLeft>0||e.guardUntil>s.t)continue;
+          if(!live(e)||e.type==='turtle'||e.airborne>EPS||e.flight>EPS||e.bankLeft>0||e.bowling||e.guardUntil>s.t)continue;
           const start=enemyStarts?.get(e.id)||e;
           const entry=projectileEntry(item,start,start.x-e.x,start.y-e.y);
           if(entry<time){time=entry;eater=e;}
@@ -3398,7 +3407,7 @@ SOFTWARE.
     if(resumeAfterHelp)mode='pause';
     show('help',`<h2 id="dialog-title">게임 방법</h2><p>서포터를 1~4로 선택한 뒤 Enter로 시작하세요. WASD·방향키 또는 스틱으로 이동합니다. 서포터의 공격력은 0입니다. 적의 공격으로 화산 대왕 거북이를 쓰러뜨리면 승리합니다.</p>
       <div class="dialog-section"><h3>Q 리더 지정 · E 지원</h3><p>원하는 적을 바라보고 Q를 누르세요. 빠르게 다시 누르면 다음 후보를 고릅니다. 교체된 리더는 잠시 흑화해 공격이 강해집니다. E는 리더를 회복시키고, 만피이면 4초간 피해를 흡수하는 보호막을 줍니다.${expanded?' '+names.puffer+'는 E 두 번이면 최대 팽창합니다. 도핑 간호사는 만피 복어를 한 번에 최대까지 부풀립니다.':''}</p></div>
-      <div class="dialog-section"><h3>Space · 전방 볼링 킥 (1쿠션)</h3><p>이동키나 스틱으로 방향을 잡고 Space 또는 볼링 킥 버튼을 누르세요. 바라보는 방향 110° 부채꼴 안의 적을 최대 3.25칸 거리에서 걷어차 4.5칸 날리고 잠시 경직시킵니다. 화면 벽에 닿으면 한 번 튕겨 남은 거리만큼 진행하며 0.25초간 기절합니다. 반사 전후에 다른 적을 맞히면 맞은 적도 진행 방향으로 밀리고 경직됩니다. 취약 중첩은 성광 배리어 박치기로 얻습니다. 재사용 시간은 2.2초입니다.</p><p>일반 리더는 자리를 지킵니다. 부푼 독가시 복어와 심지가 붙은 화약 두꺼비는 리더여도 적 무리 속으로 찰 수 있습니다. 킥과 연쇄 밀침 자체의 피해량은 0입니다.</p></div>
+      <div class="dialog-section"><h3>Space · 전방 볼링 킥 (1쿠션)</h3><p>이동키나 스틱으로 방향을 잡고 Space 또는 볼링 킥 버튼을 누르세요. 바라보는 방향 110° 부채꼴 안의 적을 최대 3.25칸 거리에서 걷어차 화면 벽까지 날리고 잠시 경직시킵니다. 도중에 다른 일반 적을 맞히면 둘 다 진행 방향의 벽까지 밀려납니다. 벽에 닿으면 0.25초간 기절하고 한 번 튕겨 최대 1칸 되돌아옵니다. 돌아오는 길에도 다른 적을 밀어낼 수 있습니다. 취약 중첩은 성광 배리어 박치기로 얻습니다. 재사용 시간은 2.2초입니다.</p><p>일반 리더는 자리를 지킵니다. 부푼 독가시 복어와 심지가 붙은 화약 두꺼비는 리더여도 적 무리 속으로 찰 수 있습니다. 킥과 연쇄 밀침 자체의 피해량은 0입니다.</p></div>
       <div class="dialog-section"><h3>성광 배리어 · 당구 박치기</h3><p>성광 배리어는 기본 10초마다 켜집니다. ‘빠른 점등’을 고를 때마다 발동 간격이 0.3초 줄어듭니다. 발동 1.3초 전부터 얇은 황금 링이 안으로 좁혀집니다. 링이 몸에 닿으면 기본 2초간 무적이 되고 이동속도가 30% 오릅니다. 마지막 0.9초에는 구체가 두 번 크게 깜빡입니다. 두 번째 빛이 꺼지는 순간부터 다시 피해를 받습니다.</p><p>구체가 켜진 채 적에게 달려들면 적이 이동 방향으로 날아가 화면 벽에 최대 세 번 튕깁니다. 쿠션마다 기절하고 다른 적에게 받는 피해가 25%씩, 최대 75% 늘어납니다. 취약은 쿠션을 맞을 때마다 2초로 갱신됩니다.</p></div>
       <div class="dialog-section"><h3>머리 위 표시 · 피버</h3><p>위쪽 빨간 바는 내 체력입니다. 아래 왼쪽 초록 바는 E, 오른쪽 하늘색 바는 Space가 다시 준비되기까지 차오릅니다. 팀킬로 피버를 채우면 6초간 적끼리 주는 피해가 50% 증가합니다.</p></div>
       <div class="dialog-section"><h3>보스전</h3><p>4분 15초에 거북이가 ${names.bomber}를 소환합니다. 심지가 타는 동안 볼링 킥으로 차서 거북이 곁에서 터뜨리세요. 5분 뒤에도 보스가 살아 있으면 결전이 이어집니다.</p></div>

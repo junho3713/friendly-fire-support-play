@@ -97,6 +97,17 @@ dialog{color:var(--ink);background:#202431;border:1px solid #656273;border-radiu
   .hero-footer{display:grid;gap:9px}.hero-footer p{min-height:48px}.hero-footer p span{font-size:12px}.hero-footer button{min-height:44px}
 }
 @media(pointer:coarse){.hero-keyhint{display:none}}
+.patch-notes{border-bottom:1px solid var(--line);scroll-margin-top:12px}
+.patch-notes summary{padding:14px 4px;cursor:pointer;font-weight:750}
+.patch-notes summary::marker{color:var(--gold)}
+.patch-notes summary:hover,.patch-notes summary:focus-visible{color:var(--gold)}
+.patch-notes summary:focus-visible{outline:2px solid var(--mint);outline-offset:2px}
+.patch-notes time{margin-left:8px;color:var(--dim);font-size:13px;font-weight:500}
+.patch-copy{max-width:72ch;padding:0 8px 16px}
+.patch-copy h2{margin:14px 0 8px;font-size:19px;color:var(--gold);text-wrap:balance}
+.patch-copy ul{padding-inline-start:20px;margin:0 0 18px}
+.patch-copy li{margin-block:7px;font-size:15px;line-height:1.65;color:var(--dim);word-break:keep-all;overflow-wrap:anywhere}
+.patch-copy strong{color:var(--ink)}
 @media(pointer:coarse) and (orientation:landscape) and (max-height:540px){.playing .combat-tray .cooldowns{grid-template-columns:repeat(2,minmax(0,1fr))}}
 </style>
 </head>
@@ -136,6 +147,23 @@ dialog{color:var(--ink);background:#202431;border:1px solid #656273;border-radiu
         </div>
       </section>
       <div class="controls-strip"><div class="keyhint"><kbd>WASD</kbd><span>이동</span><kbd>Q</kbd><span>리더</span><kbd>E</kbd><span>지원</span><kbd>Space</kbd><span>방어 넉백</span></div><span class="touch-hint">스틱 이동 · Q 리더 · E 지원 · 방어 넉백</span><span class="match-length">5분 웨이브 <i></i> 보스 격파</span></div>
+      <details id="patch-notes" class="patch-notes">
+        <summary>패치노트 <time datetime="2026-12-01">2026.12.01</time></summary>
+        <div class="patch-copy">
+          <h2>리더 곁에서 내 체력도 회복하세요</h2>
+          <ul>
+            <li><strong>근접 동반 치유</strong> · 리더 3칸 안에서 E로 회복이나 보호막을 주면 내 체력도 8 HP 회복됩니다. 복어를 팽창시켜도 발동합니다. 초록 치유선과 머리 위 숫자로 회복량을 확인하세요.</li>
+            <li><strong>잭팟 하트</strong> · 몸값이 ×4 이상이거나 E 지원과 자동 성장을 합쳐 3회 이상 받은 리더가 팀킬로 쓰러지면 작은 하트가 떨어집니다. 이전 리더도 해당됩니다. 작은 하트는 1칸(25 HP), 보스의 큰 하트는 2칸(50 HP)을 회복합니다. 큰 하트는 승리 화면이 뜨기 전에 자동으로 회수합니다.</li>
+            <li><strong>회복 약초</strong> · 첫 약초는 18초에 돋고, 이후 24초마다 최대 2개까지 자랍니다. 먼저 밟은 쪽이 25 HP를 회복합니다. 일반 적이 다가오면 Space로 밀어내고 차지하세요.</li>
+            <li><strong>새 카드 2장</strong> · ‘서포터 휴식’은 최대 체력을 1칸 늘리고 즉시 1칸을 회복합니다. 선택 직전 체력이 절반 이하면 2칸을 회복합니다. ‘동반 치유 강화’는 근접 E 회복량을 8 → 12 → 16 → 20 HP로 높입니다. 두 카드 모두 최대 3회 선택할 수 있습니다.</li>
+          </ul>
+          <h2>초반 교전과 팀킬 판정</h2>
+          <ul>
+            <li><strong>시작 적 7 → 5마리</strong> · 전갈이 철침 한 발로 포문을 열고, 소라게 포격과 카멜레온 레이저가 차례로 합류합니다. 고슴도치를 앞에 세우면 첫 철침을 대신 맞습니다.</li>
+            <li><strong>복어 가시 판정 수정</strong> · 적들이 겹쳤을 때 가시가 뒤쪽 적을 먼저 맞히던 오류를 고쳤습니다. 이제 가시가 날아가며 처음 닿은 대상이 맞습니다.</li>
+          </ul>
+        </div>
+      </details>
       <section class="roster" aria-labelledby="roster-title">
         <h2 id="roster-title">경기장의 몬스터</h2>
         <div class="roster-list">
@@ -3165,7 +3193,7 @@ SOFTWARE.
       e.preventDefault();if(!e.repeat)command('guard');return;
     }
     if(e.code==='Escape'&&mode==='play'){e.preventDefault();pause();return}
-    if(e.code==='Enter'&&mode==='home'&&!['BUTTON','A'].includes(document.activeElement?.tagName)){e.preventDefault();begin();return}
+    if(e.code==='Enter'&&mode==='home'&&!['BUTTON','A','SUMMARY'].includes(document.activeElement?.tagName)){e.preventDefault();begin();return}
     if(!axes[e.code])return;
     if(mode==='home' && get('hero-list').contains(document.activeElement))return;
     if(mode==='home' && !e.repeat)begin();
@@ -3248,6 +3276,11 @@ SOFTWARE.
     }
     requestAnimationFrame(frame);
   }
+  function revealPatchNotes() {
+    if(location.hash==='#patch-notes')get('patch-notes').open=true;
+  }
+  window.addEventListener('hashchange',revealPatchNotes);
+  revealPatchNotes();
   requestAnimationFrame(frame);
 })();
 </script>
